@@ -1,0 +1,11 @@
+*.asi
+*.obj
+*.lib
+*.exp
+*.exe
+*.pdb
+*.ilk
+.vs/
+.vscode/
+build/
+dist/
