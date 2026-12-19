@@ -2,7 +2,7 @@
 
 ## v0.1.0
 
-Initial TrueDeath release, previously named Blackout Death during development.
+First public release of TrueDeath.
 
 - Solid black overlay and process-scoped game audio mute during death.
 - Restores the screen and audio after normal respawn, with a two-second minimum blackout and a short settling interval.
