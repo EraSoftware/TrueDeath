@@ -2,7 +2,7 @@
 
 ## Tools
 
-Install Visual Studio 2022 or its Build Tools with **Desktop development with C++** and a Windows SDK. The repository includes the required Kerosene and ViceHook SDK headers; neither runtime binary is included.
+Install Visual Studio 2022 or its Build Tools with **Desktop development with C++** and a Windows SDK. The pinned VISE v0.8.0 C API header is included under `vendor/vise/`.
 
 From a command prompt in the repository:
 
@@ -11,39 +11,49 @@ test.bat
 build.bat
 ```
 
-The scripts locate Visual Studio using `vswhere`, or use an already configured x64 Native Tools prompt. `build.bat` creates `TrueDeath.asi` for Windows x64 with a static C++ runtime.
+The scripts locate Visual Studio using `vswhere`, or use an already configured x64 Native Tools prompt. The build produces `TrueDeath.asi` with a static C++ runtime. It requires no VISE import library, Kerosene header, or ViceHook library: VISE passes its function table into the plugin entry point.
 
 ## Source layout
 
 | File | Purpose |
 | --- | --- |
-| `TrueDeath.cpp` | Addon metadata, controls, death detection, and black overlay. |
-| `death_state.h` | Tracks death, loading, and return to a living player. |
-| `game_audio.h` | Windows WASAPI audio-session mute and restoration worker. |
-| `test.cpp` | Death-state tests and mocked audio tests. |
-| `kerosene_addon.h` | Kerosene addon API header. |
-| `vicehook/` | ViceHook SDK headers, export definitions, and upstream notices. |
+| `TrueDeath.cpp` | VISE lifecycle, native death polling, render callback, and recovery key. |
+| `death_state.h` | Death/loading/respawn blackout state machine. |
+| `game_audio.h` | Windows WASAPI session mute and restoration worker. |
+| `test.cpp` | Death-state and mocked audio regression tests. |
+| `plugin_test.cpp` | Offline VISE host-table integration tests with a fake audio worker. |
+| `test_npc.h` | On-demand hostile test NPC request, identification, combat, and cleanup. |
+| `vendor/vise/` | Pinned VISE C API header, license, and source provenance. |
 
-## Implementation details
+## Runtime integration
 
-The game-thread callback makes up to three native calls per frame to check the current player and whether they are dead or dying. While covering death, it draws one opaque black rectangle through ViceHook's overlay.
+This build exports `vise_plugin_init` and `vise_plugin_shutdown`. It checks the VISE ABI and required script-tick, overlay, and keyboard capabilities. The pinned SDK uses ABI 1.8. Hosts with a lower ABI, truncated tables, or missing required callbacks are rejected.
 
-The blackout lasts at least two seconds. After a living player is detected, it waits another 150 milliseconds before clearing, subject to that minimum. A missing player during loading does not count as a completed respawn.
+Native calls run only on VISE's script tick thread. The player handle occupies two 64-bit cells. Ordinary death detection makes up to three read-only game-native calls: current player, entity existence, and dead/dying state. Additional calls occur only while the user activates or maintains the test NPC feature. Native readiness may arrive after initialization; the plugin waits for it. A failed native call preserves an active blackout until valid state returns or the recovery shortcut disables it.
 
-There are no teleport, resurrect, respawn, time-scale, or save-editing calls. The original death screen and death sequence remain underneath the overlay.
+The render callback reads atomic state and draws one opaque black rectangle. It does not invoke game natives or audio APIs. Keyboard callbacks use atomics only. The audio worker observes the enable flag independently, allowing a recovery key to request unmuting even when script updates pause.
 
-Audio work runs on an internal worker thread. It discovers Windows render-device audio sessions owned by the process hosting the addon, caches them, and repeats discovery every two seconds. It mutes those sessions without changing system master volume or other applications. Sessions already muted remain muted; sessions muted by the addon are restored when the blackout ends, the addon is disabled, or it unloads normally. Audio control is asynchronous, and audio produced by another process is outside its scope.
+The original blackout timing is retained: minimum two seconds, then clearing 150 ms after a living player is confirmed. No respawn, teleport, resurrection, time-scale, or save-editing calls are made.
+
+The optional Ctrl+Shift+H test feature uses VISE 0.8.0's `_CREATE_PED` and `_GIVE_ITEM_TO_PED` builtins, and the game's combat task. It snapshots nearby handles before spawning, polls new matching actors at 10 Hz for at most ten seconds, and excludes pre-existing handles. The managed-array snapshot is read with bounds-checked `ReadProcessMemory`. A spawn has a three-second cooldown. Ctrl+Shift+J requests deletion on the script thread. A running test attacker is removed on player death/change when possible. Unloading does not invoke game natives from the shutdown callback, so users should clear the test actor first. VISE's queued spawn is not cancellable and does not provide a definitive spawned-ped handle.
+
+Windows WASAPI discovery and mute changes run on an internal worker. Sessions owned by the host process are cached and discovery repeats every two seconds. Pre-existing mute is preserved; restoration is requested after normal respawn, disabling, or plugin shutdown. Shutdown unregisters callbacks and joins the audio worker. Partial initialization failures release registrations and worker resources.
 
 ## Validation
 
-The initial release passed MSVC x64 compilation and tests covering:
+`test.bat` runs both test executables, without starting the game or muting real audio:
 
-- Normal play, death, long normal respawn, loading gaps, and respawn settling.
-- The minimum blackout duration and immediate disable recovery.
-- Mute/restore, preservation of an existing mute, an external unmute, failed mute, and failed-restore retry.
+- Death/loading/respawn timing, minimum blackout, and disable recovery.
+- Session mute/restore, pre-existing mute, external unmute, and failed-operation retry.
+- VISE ABI and capability checks, registration-failure rollback, metadata, and delayed native readiness.
+- Two-cell entity handles, native argument counts, and a three-native read-only allowlist.
+- Render and keyboard thread isolation from game-native calls.
+- Recovery shortcut, repeat filtering, native-call failure, audio enable gate, unload, and reload.
+- Test-NPC shortcut dispatch, pre-existing-NPC exclusion, async request/pistol/combat argument packing, cooldown, cleanup, deletion failure, player-death cleanup, timeout, ambiguous matches, and unchanged idle native-call count.
 
-These are state-machine and mocked-audio tests. They do not launch the game, mute real audio, measure FPS, or prove compatibility with a particular game/emulator build.
+The Windows binary's export/import table is checked separately: VISE plugin exports are present, and Kerosene/ViceHook imports are absent. These checks do not establish actual game compatibility, overlay/audio latency, or FPS.
 
 ## SDK attribution
 
-See [LICENSE-Kerosene.txt](LICENSE-Kerosene.txt), [vicehook/LICENSE](vicehook/LICENSE), and [vicehook/NOTICE.md](vicehook/NOTICE.md). The native declarations include material attributed under CC BY 4.0 in the third-party notice.
+See [vendor/vise/LICENSE](vendor/vise/LICENSE) and [vendor/vise/SOURCE.md](vendor/vise/SOURCE.md).
+

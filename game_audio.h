@@ -23,6 +23,7 @@ class GameAudio {
     std::vector<Session> sessions;
     HANDLE stop=nullptr,changed=nullptr,thread=nullptr;
     std::atomic<bool> desired{false};
+    const std::atomic<bool>* enabledGate=nullptr;
     std::atomic<int> sessionCount{0};
     std::atomic<bool> comOK{false};
     // Unique event context for this addon's mute changes.
@@ -80,7 +81,7 @@ class GameAudio {
             for (;;) {
                 ULONGLONG now=GetTickCount64();
                 if (now>=nextScan) { discover(devices); nextScan=now+2000; }
-                const bool mute=desired.load();
+                const bool mute=desired.load() && (!enabledGate || enabledGate->load());
                 for (auto& s:sessions) apply(s,mute);
                 DWORD result=WaitForMultipleObjects(2,events,FALSE,250);
                 if (result==WAIT_OBJECT_0 || result==WAIT_FAILED) break;
@@ -91,6 +92,7 @@ class GameAudio {
         sessionCount=0; comOK=false; CoUninitialize();
     }
 public:
+    explicit GameAudio(const std::atomic<bool>* enabled=nullptr):enabledGate(enabled) {}
     bool start() {
         stop=CreateEventW(nullptr,TRUE,FALSE,nullptr);
         changed=CreateEventW(nullptr,FALSE,FALSE,nullptr);
